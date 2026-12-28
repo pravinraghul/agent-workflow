@@ -419,3 +419,10 @@ def test_setup_codex_adds_agents_md_agents_and_working_hooks(project):
     out = subprocess.run(["sh", "-c", remind], text=True, capture_output=True, cwd=sub).stdout
     assert out == (REPO / "hooks/rules-reminder.md").read_text()
     assert "Kept" not in setup("--codex", sub).stdout
+
+
+def test_codex_can_pick_every_skill_by_itself():
+    # Codex leaves a skill out of the model's list when its agents/openai.yaml turns implicit use off,
+    # and the workflow and agents expect to load every skill by name.
+    for policy in (REPO / "skills").glob("*/agents/openai.yaml"):
+        assert "allow_implicit_invocation: false" not in policy.read_text(), policy

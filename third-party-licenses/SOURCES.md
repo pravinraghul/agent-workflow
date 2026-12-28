@@ -10,3 +10,5 @@ The skill folders are copied as they are at these commits. Each pack is MIT lice
 | Matt Pocock skills | https://github.com/mattpocock/skills | 1.3.2 | 688f28b1fffc493a91d0d92f4a41ec1a8a853194 | wizard |
 
 Licence files: `superpowers-LICENSE`, `ponytail-LICENSE`, `pstack-LICENSE`, `mattpocock-skills-LICENSE`.
+
+One change from the source: `skills/principle-prove-it-works/agents/openai.yaml` sets `allow_implicit_invocation: true` (the source has `false`), so Codex lists the skill and agents can load it.
