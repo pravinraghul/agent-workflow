@@ -209,7 +209,7 @@ def test_rules_reminder_is_short():
 
 
 def test_rules_stay_under_100_lines():
-    for name in ("templates/CLAUDE.md", "skills/workflow/SKILL.md"):
+    for name in ("templates/CLAUDE.md", "templates/AGENTS.md", "skills/workflow/SKILL.md"):
         assert len((REPO / name).read_text().splitlines()) < 100, name
 
 
@@ -252,6 +252,7 @@ def test_setup_adds_project_files_and_keeps_existing_ones(project):
         assert (project / path).exists(), path
     assert hooks_path(project) == ".githooks"
     assert subprocess.run(["sh", "run_tests.sh"], cwd=project, capture_output=True).returncode == 1
+    assert not (project / "AGENTS.md").exists() and not (project / ".codex").exists()
 
 
 def test_second_setup_lists_no_kept_files(project):
@@ -305,3 +306,123 @@ def test_stop_skips_the_tests_when_nothing_changed_since_they_passed(project):
     assert stop(project).returncode == 0
     (project / "a.txt").write_text("changed again")
     assert stop(project).returncode == 2
+
+
+# --- Codex ----------------------------------------------------------------------------------------
+
+import re
+
+AGENTS = {"mapper", "implementer", "tester", "reviewer"}
+
+
+def codex_bash(command):
+    """A PreToolUse event as Codex sends it."""
+    event = {"session_id": "s", "turn_id": "t", "hook_event_name": "PreToolUse", "model": "m",
+             "permission_mode": "default", "cwd": str(REPO), "tool_name": "Bash", "tool_use_id": "u",
+             "tool_input": {"command": command}}
+    return run_hook("block_destructive.py", event)
+
+
+@pytest.mark.parametrize("command", ["git push", "rm -rf build", ["bash", "-lc", "git push origin main"],
+                                     ["git", "reset", "--hard"]])
+def test_codex_destructive_command_is_blocked(command):
+    result = codex_bash(command)
+    assert result.returncode == 2 and result.stderr.strip()
+
+
+@pytest.mark.parametrize("command", ["git status", ["git", "commit", "-m", "never git push here"]])
+def test_codex_safe_command_passes(command):
+    assert codex_bash(command).returncode == 0
+
+
+def test_codex_stop_uses_cwd_without_claude_project_dir(project):
+    set_tests(project, 1)
+    (project / "a.txt").write_text("changed")
+    event = {"session_id": "s", "turn_id": "t", "hook_event_name": "Stop", "stop_hook_active": False,
+             "last_assistant_message": "done", "cwd": str(project)}
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+    result = subprocess.run([sys.executable, HOOKS / "require_tests.py"], input=json.dumps(event),
+                            capture_output=True, text=True, cwd=project, env=env)
+    assert result.returncode == 2 and "test output here" in result.stderr
+    event["stop_hook_active"] = True
+    result = subprocess.run([sys.executable, HOOKS / "require_tests.py"], input=json.dumps(event),
+                            capture_output=True, text=True, cwd=project, env=env)
+    assert result.returncode == 0 and result.stdout == ""
+
+
+def test_codex_hooks_match_the_claude_hooks_and_name_existing_scripts():
+    claude = json.loads((REPO / "hooks/hooks.json").read_text())["hooks"]
+    codex = json.loads((REPO / "hooks/codex-hooks.json").read_text())["hooks"]
+    assert set(codex) == set(claude)
+    assert codex["PreToolUse"][0]["matcher"] == "^Bash$"
+    for event in codex.values():
+        for group in event:
+            for hook in group["hooks"]:
+                assert "CLAUDE_PLUGIN_ROOT" not in hook["command"] and "onFailure" not in hook
+                scripts = [w for w in shlex.split(hook["command"]) if w.startswith("${PLUGIN_ROOT}/")]
+                assert scripts and all((REPO / w.split("/", 1)[1]).exists() for w in scripts)
+
+
+def test_codex_manifests_point_at_this_plugin():
+    claude = json.loads((REPO / ".claude-plugin/plugin.json").read_text())
+    codex = json.loads((REPO / "plugin.json").read_text())
+    assert (codex["name"], codex["version"]) == (claude["name"], claude["version"])
+    assert (REPO / codex["extensions"]["com.openai"]["hooks"]).exists()
+    market = json.loads((REPO / ".agents/plugins/marketplace.json").read_text())
+    assert market["name"] == json.loads((REPO / ".claude-plugin/marketplace.json").read_text())["name"]
+    [entry] = market["plugins"]
+    assert entry["name"] == codex["name"] and entry["source"] == {"source": "local", "path": "./"}
+    assert entry["policy"]["installation"] and entry["policy"]["authentication"] and entry["category"]
+
+
+def test_codex_agents_match_the_claude_agents():
+    tomllib = pytest.importorskip("tomllib")  # Python 3.11 or later
+    files = sorted((REPO / "templates/codex/agents").glob("*.toml"))
+    assert {f.stem for f in files} == AGENTS
+    for f in files:
+        agent = tomllib.loads(f.read_text())
+        claude = (REPO / f"agents/{f.stem}.md").read_text()
+        assert agent["name"] == f.stem
+        assert f"description: {agent['description']}" in claude
+        assert agent["model_reasoning_effort"] in ("low", "medium", "high")
+        skills = re.search(r"^skills: (.*)$", claude, re.M).group(1).replace("agent-workflow:", "").split(", ")
+        assert all(f"`{skill}`" in agent["developer_instructions"] for skill in skills), f.name
+        if f.stem in ("mapper", "reviewer"):
+            assert "read-only" in agent["developer_instructions"]
+
+
+def test_agents_md_has_five_rules_and_seven_workflows():
+    text = (REPO / "templates/AGENTS.md").read_text()
+    rules = text.split("## Rules for every session")[1].split("##")[0]
+    assert len([l for l in rules.splitlines() if l.startswith("- ")]) == 5
+    assert re.findall(r"^(\d)\. \*\*", text, re.M) == list("1234567")
+
+
+def test_setup_codex_adds_agents_md_agents_and_working_hooks(project):
+    sub = project / "fw"
+    sub.mkdir()
+    result = setup("--codex", sub)
+    assert result.returncode == 0, result.stderr
+    assert "/hooks" in result.stdout
+    assert not (sub / "CLAUDE.md").exists() and not (sub / ".claude").exists()
+    assert {p.stem for p in (sub / ".codex/agents").glob("*.toml")} == AGENTS
+    for path in ("AGENTS.md", ".codex/hooks/block_destructive.py", ".codex/hooks/require_tests.py",
+                 ".codex/hooks/rules-reminder.md", ".githooks/pre-push", "run_tests.sh"):
+        assert (sub / path).exists(), path
+    hooks = json.loads((sub / ".codex/hooks.json").read_text())["hooks"]
+    pre = hooks["PreToolUse"][0]["hooks"][0]["command"]
+    assert "PLUGIN_ROOT" not in json.dumps(hooks)
+    event = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push"}})
+    assert subprocess.run(["sh", "-c", pre], input=event, text=True, capture_output=True,
+                          cwd=project).returncode == 2
+    remind = hooks["UserPromptSubmit"][0]["hooks"][0]["command"]
+    out = subprocess.run(["sh", "-c", remind], text=True, capture_output=True, cwd=sub).stdout
+    assert out == (REPO / "hooks/rules-reminder.md").read_text()
+    assert "Kept" not in setup("--codex", sub).stdout
+
+
+def test_codex_can_pick_every_skill_by_itself():
+    # Codex leaves a skill out of the model's list when its agents/openai.yaml turns implicit use off,
+    # and the workflow and agents expect to load every skill by name.
+    for policy in (REPO / "skills").glob("*/agents/openai.yaml"):
+        assert "allow_implicit_invocation: false" not in policy.read_text(), policy

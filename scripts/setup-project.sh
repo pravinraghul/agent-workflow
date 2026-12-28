@@ -1,22 +1,33 @@
 #!/usr/bin/env bash
 # Optional: add the project files that a plugin cannot carry, and turn on the git hooks.
 #
-#   scripts/setup-project.sh <project folder>
+#   scripts/setup-project.sh [--codex] <project folder>
 #
-# Copies CLAUDE.md, PROGRESS.md, HANDOFF.md, docs/plans/, .claude/settings.json (deny and ask rules),
-# .githooks/ and a run_tests.sh placeholder. Files that the project already has are kept, never overwritten.
+# Copies PROGRESS.md, HANDOFF.md, docs/plans/, .githooks/ and a run_tests.sh placeholder, and either
+#   Claude Code (default): CLAUDE.md and .claude/settings.json (deny and ask rules), or
+#   Codex (--codex): AGENTS.md, .codex/agents/ (the four agents) and .codex/hooks.json with its scripts.
+# Run it twice, with and without --codex, for both. Files that the project already has are kept, never overwritten.
 set -euo pipefail
 
+codex=
 case "${1:-}" in
-  ""|-h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+  --codex) codex=1; shift ;;
+esac
+case "${1:-}" in
+  ""|-h|--help) sed -n '2,9p' "$0"; exit 0 ;;
 esac
 
-src=$(cd "$(dirname "$0")/../templates" && pwd)
+repo=$(cd "$(dirname "$0")/.." && pwd)
+src=$repo/templates
 target=$(cd "$1" && pwd)
+top=$(git -C "$target" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" && pwd) || top=
+prefix=
+[ -z "$top" ] || [ "$target" = "$top" ] || prefix="${target#"$top"/}/"
 
 kept=()
-place() {  # place <file under templates/> <path in the project>
-  local from="$src/$1" to="$target/$2"
+place() {  # place <file under templates/, or an absolute path> <path in the project>
+  local from="$1" to="$target/$2"
+  [ "${from#/}" != "$from" ] || from="$src/$1"
   if [ ! -e "$to" ]; then
     mkdir -p "$(dirname "$to")"
     cp -p "$from" "$to"
@@ -25,13 +36,31 @@ place() {  # place <file under templates/> <path in the project>
   fi
 }
 
-place CLAUDE.md CLAUDE.md
 place PROGRESS.md PROGRESS.md
 place HANDOFF.md HANDOFF.md
 place docs/plans/README.md docs/plans/README.md
-place settings.json .claude/settings.json
 place githooks/pre-commit .githooks/pre-commit
 place githooks/pre-push .githooks/pre-push
+if [ -z "$codex" ]; then
+  place CLAUDE.md CLAUDE.md
+  place settings.json .claude/settings.json
+else
+  place AGENTS.md AGENTS.md
+  for agent in "$src"/codex/agents/*.toml; do
+    place "$agent" ".codex/agents/${agent##*/}"
+  done
+  for script in block_destructive.py require_tests.py rules-reminder.md; do
+    place "$repo/hooks/$script" ".codex/hooks/$script"
+  done
+  # The plugin's Codex hooks, pointed at the copied scripts. Codex runs them from the session's folder,
+  # so the path starts at the git root; outside git it is this folder's absolute path.
+  base='$(git rev-parse --show-toplevel)/'"$prefix"
+  [ -n "$top" ] || base="$target/"
+  hooks_json=$(mktemp)
+  sed "s|\${PLUGIN_ROOT}/hooks/|$base.codex/hooks/|g" "$repo/hooks/codex-hooks.json" > "$hooks_json"
+  place "$hooks_json" .codex/hooks.json
+  rm -f "$hooks_json"
+fi
 if [ ! -e "$target/run_tests.sh" ]; then
   cat > "$target/run_tests.sh" <<'EOF'
 #!/bin/sh
@@ -50,13 +79,13 @@ if [ ${#kept[@]} -gt 0 ]; then
   printf '  %s\n' "${kept[@]}"
 fi
 
-if ! top=$(git -C "$target" rev-parse --show-toplevel 2>/dev/null); then
+[ -z "$codex" ] || echo "In Codex, run /hooks (or open Settings > Hooks in the app) to review and trust .codex/hooks.json."
+
+if [ -z "$top" ]; then
   echo "$target is not a git repository. Run 'git init', then run this script again."
   exit 0
 fi
-top=$(cd "$top" && pwd)
-hooks=.githooks
-[ "$target" = "$top" ] || hooks="${target#"$top"/}/.githooks"
+hooks="${prefix}.githooks"
 current=$(git -C "$top" config --get core.hooksPath || true)
 if [ -n "$current" ] && [ "$current" != "$hooks" ]; then
   echo "Git hooks are NOT on: core.hooksPath is already '$current'. Call $hooks/pre-commit and $hooks/pre-push from your hooks, or run: git config core.hooksPath $hooks"
