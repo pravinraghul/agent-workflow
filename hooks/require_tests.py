@@ -1,10 +1,10 @@
-"""Stop hook: run ./run_tests.sh before Claude finishes, and send it back to work if the tests fail.
+"""Stop hook: run ./run_tests.sh before the agent finishes, and send it back to work if the tests fail.
 
 - Runs only when the working tree differs from the last commit and from the last state that passed,
   so a turn that changes no files does not run the tests again.
 - Lets the second stop through (stop_hook_active), so it can never loop.
 - Does nothing when the project has no run_tests.sh.
-Exit code 2 keeps Claude working and shows it the message on stderr.
+Exit code 2 keeps the agent working and shows it the message on stderr, in Claude Code and in Codex.
 """
 import hashlib
 import json

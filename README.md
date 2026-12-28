@@ -1,6 +1,6 @@
 # agent-workflow
 
-A Claude Code plugin, `agent-workflow`, that installs a curated skills workflow into any workspace: 12 skills from Superpowers, Ponytail, P-stack and Matt Pocock, four subagents, seven workflows, and hooks that block pushes, history rewrites and `rm -rf` and keep Claude working until the tests pass. You don't need the full packs.
+A Claude Code and Codex plugin, `agent-workflow`, that installs a curated skills workflow into any workspace: 12 skills from Superpowers, Ponytail, P-stack and Matt Pocock, four subagents, seven workflows, and hooks that block pushes, history rewrites and `rm -rf` and keep Claude working until the tests pass. You don't need the full packs.
 
 The workflow skill and the `CLAUDE.md` template are soft rules: Claude reads them and usually follows them. The hooks, the deny rules and the git hooks are hard blocks: they refuse the action whatever Claude decides.
 
@@ -28,6 +28,23 @@ agent-workflow/scripts/setup-project.sh /path/to/your/project
 
 It adds `CLAUDE.md`, `PROGRESS.md`, `HANDOFF.md`, `docs/plans/`, `.claude/settings.json` with the deny and ask rules, the git hooks and a `run_tests.sh` placeholder. It keeps any file the project already has and lists it so you can merge by hand. Put your test command in `run_tests.sh`, for example `make test` or `robot tests/`. Until you do, it fails on purpose, so Claude and the pre-commit hook ask for it.
 
+## Codex
+
+The same repository is a Codex plugin. Codex reads the same `skills/` folder and hook scripts; only the manifests, the hooks file and the agent files are its own. The setup and paths below assume Linux, macOS or WSL. On native Windows the hook commands need a POSIX shell, so use WSL.
+
+1. Add the marketplace: `codex plugin marketplace add pravinraghul/agent-workflow`.
+2. Install `agent-workflow`: in the CLI, run `/plugins`; in the desktop app, open the **Plugins** tab. Start a new session afterwards.
+3. Add the project files: `agent-workflow/scripts/setup-project.sh --codex /path/to/your/project`. It adds `AGENTS.md`, `PROGRESS.md`, `HANDOFF.md`, `docs/plans/`, the git hooks, `run_tests.sh`, the four agents in `.codex/agents/` and `.codex/hooks.json` with its scripts in `.codex/hooks/`. Run it again without `--codex` if the project also uses Claude Code.
+4. Trust the hooks: Codex skips new or changed hooks until you review them with `/hooks` in the CLI, or **Settings > Hooks** in the desktop app.
+
+Differences from Claude Code:
+
+- Codex runs a plugin's own hooks (`hooks/codex-hooks.json`) only for manual installs in the desktop app. In the CLI, the hooks come from the project's `.codex/hooks.json`, which is why the setup script writes it. If you use both, the hooks run twice, which is harmless.
+- The agents are TOML files, `templates/codex/agents/*.toml`. They set a reasoning effort (low for `mapper` and `tester`, medium for `implementer`, high for `reviewer`) and no model, so they use the session's model; add `model = "..."` to pin one. Copy them to `~/.codex/agents/` to use them in every project.
+- Codex agents inherit the session's sandbox and can't narrow it, so read-only for `mapper` and `reviewer` is an instruction only. The hooks still block pushes and `rm -rf` for them.
+- Codex has no equivalent of `.claude/settings.json` here; the hooks and the git hooks are the hard blocks.
+- Codex runs hook commands from the session's folder and the Stop hook looks for `run_tests.sh` there, so start Codex in the project folder.
+
 ## What's in the plugin
 
 | Part | Where | What it does |
@@ -37,6 +54,7 @@ It adds `CLAUDE.md`, `PROGRESS.md`, `HANDOFF.md`, `docs/plans/`, `.claude/settin
 | 4 subagents | `agents/` | `mapper`, `implementer`, `tester`, `reviewer` |
 | 3 hooks | `hooks/` | block destructive commands, run the tests on Stop, repeat five rules on every prompt |
 | Project templates | `templates/` | copied into a project by `scripts/setup-project.sh` |
+| Codex files | `plugin.json`, `.agents/plugins/marketplace.json`, `hooks/codex-hooks.json`, `templates/AGENTS.md`, `templates/codex/agents/` | the Codex manifest, marketplace, hooks, rules file and agents |
 
 Claude Code shows them under the plugin's name, for example `/agent-workflow:brainstorming` and `agent-workflow:reviewer`. If you also use the full Superpowers, Ponytail or P-stack plugins, turn them off in projects that use this one, because their startup instructions compete with this workflow.
 
@@ -126,4 +144,4 @@ The `workflow` skill is this repository's own. Left out on purpose: the rest of 
 
 ## Tests
 
-`python3 -m pytest tests` (needs pytest) checks both hooks with sample input, the git hooks, the setup script, the manifests, and that the plugin holds exactly the chosen skills and agents. `claude plugin validate .` checks the plugin and marketplace files.
+`python3 -m pytest tests` (needs pytest) checks both hooks with Claude Code and Codex sample input, the git hooks, the setup script with and without `--codex`, both sets of manifests, the Codex agents against the Claude ones, and that the plugin holds exactly the chosen skills and agents. The agent check needs Python 3.11 or later and is skipped on older versions. `claude plugin validate .` checks the Claude Code plugin and marketplace files.

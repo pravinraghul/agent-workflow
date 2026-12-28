@@ -1,6 +1,7 @@
 """PreToolUse hook: refuse shell commands that push, rewrite history or delete files in bulk.
 
-Exit code 2 blocks the call, and Claude Code shows the message on stderr to Claude.
+Works for Claude Code and Codex: both send tool_name "Bash" with tool_input.command, and both block the
+call on exit code 2 and show the message on stderr to the agent.
 The command is split into words and into the commands joined by ; && || and |, so it also catches
 `git -C "my dir" push`, `sudo git push`, `xargs rm -rf` and the script given to `bash -c` or `eval`.
 """
@@ -109,9 +110,12 @@ def main():
         sys.exit(2)
     if event.get("tool_name") not in ("Bash", "PowerShell"):
         return
-    reason = reason_for(event.get("tool_input", {}).get("command", ""))
+    command = event.get("tool_input", {}).get("command", "")
+    if isinstance(command, list):  # an argv list, such as ["bash", "-lc", "git push"]
+        command = shlex.join(command)
+    reason = reason_for(command)
     if reason:
-        print(f"{reason} This is a hard block from .claude/hooks/block_destructive.py. "
+        print(f"{reason} This is a hard block from the agent-workflow hook block_destructive.py. "
               "Do not try another way; tell the user what you wanted to run.", file=sys.stderr)
         sys.exit(2)
 
