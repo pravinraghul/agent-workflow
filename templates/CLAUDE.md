@@ -4,6 +4,8 @@ At the start of every session, read `.sessions/handoff.md` before doing anything
 
 This project uses the `agent-workflow` skills and agents in `.claude/`. Before any feature, bug fix, test, refactor, review or document, use the `workflow` skill to pick the workflow.
 
+If the project has `.code-review-graph/`, use the code-review-graph MCP tools to find code, callers and the blast radius of a change before reading many files. The graph updates after each commit, so the source wins where they differ.
+
 ## Rules for every session
 
 - Never write code before a failing test exists, except for docs-only work.
