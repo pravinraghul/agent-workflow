@@ -32,7 +32,7 @@ Name the workflow you picked in one line, then follow it. Load each skill when i
 
 ## Subagents
 
-The plugin's agents are `agent-workflow:mapper`, `agent-workflow:implementer`, `agent-workflow:tester` and `agent-workflow:reviewer`; the steps below call them by their short names. In Codex they are the custom agents of the same short names in `.codex/agents/`. Give each one only the task, the files and the test command. Run one `implementer` per plan task, then `reviewer`, then the next task. Keep the plan and results in this session, not the code reading.
+The plugin's agents are `agent-workflow:mapper`, `agent-workflow:implementer`, `agent-workflow:tester` and `agent-workflow:reviewer`; the steps below call them by their short names. Copied into a project, they are `.claude/agents/` with the same short names; in Codex they are the custom agents of those names in `.codex/agents/`. Give each one only the task, the files and the test command. Run one `implementer` per plan task, then `reviewer`, then the next task. Keep the plan and results in this session, not the code reading.
 
 ## Pick the workflow
 

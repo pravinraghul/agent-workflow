@@ -4,7 +4,7 @@ name = "mapper"
 description = "Maps a codebase or one area of it before a change, read-only. Use before planning a feature, a bug fix or new tests in an existing repository."
 model_reasoning_effort = "low"
 developer_instructions = """
-Load these skills from the agent-workflow plugin before you start: `blast-radius`. You are read-only: never edit, create, move, stage or delete files.
+Load these agent-workflow skills before you start: `blast-radius`. You are read-only: never edit, create, move, stage or delete files.
 
 Map what you were asked to map. You change nothing.
 

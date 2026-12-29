@@ -1,27 +1,29 @@
-# Optional: add the project files that a plugin cannot carry, and turn on the git hooks.
+# Set up a project to use this workflow without the plugin: copy everything into the project, and turn on the git hooks.
 # The Windows version of setup-project.sh, for PowerShell 5.1 (built into Windows) or PowerShell 7.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\setup-project.ps1 [-Codex] <project folder>
+#   powershell -ExecutionPolicy Bypass -File scripts\setup-project.ps1 [-Claude | -Codex] <project folder>
 #
-# Copies PROGRESS.md, HANDOFF.md, docs/plans/, .githooks/ and a run_tests.sh placeholder, and either
-#   Claude Code (default): CLAUDE.md and .claude/settings.json (deny and ask rules), or
-#   Codex (-Codex): AGENTS.md, .codex/agents/ (the four agents) and .codex/hooks.json with its scripts.
-# Run it twice, with and without -Codex, for both. Files that the project already has are kept, never overwritten.
+# Both tools by default; -Claude or -Codex sets up only that one. Always: PROGRESS.md, HANDOFF.md, docs/plans/,
+# .githooks/ and a run_tests.sh placeholder. Claude Code: CLAUDE.md, .claude/settings.json (deny and ask rules, hooks),
+# .claude/skills/, .claude/agents/, .claude/hooks/. Codex: AGENTS.md, .agents/skills/, .codex/agents/, .codex/hooks.json
+# and .codex/hooks/. Files that the project already has are kept, never overwritten.
 # The git hooks and run_tests.sh are sh scripts: Git for Windows runs them with its own sh.
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)][string]$Path,
+    [switch]$Claude,
     [switch]$Codex,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest
 )
 $ErrorActionPreference = 'Stop'
 
-# Accept the Bash script's spelling too: --codex, -h, --help.
+# Accept the Bash script's spelling too: --claude, --codex, -h, --help.
 $words = @($Path) + @($Rest) | Where-Object { $_ }
 $Path = $null
 $help = $false
 foreach ($word in $words) {
     switch ($word) {
+        '--claude' { $Claude = $true }
         '--codex' { $Codex = $true }
         { $_ -in '-h', '--help', '/?' } { $help = $true }
         default { if (-not $Path) { $Path = $word } }
@@ -32,6 +34,9 @@ if ($help -or -not $Path) {
     exit 0
 }
 
+# Both tools unless one is named.
+$doClaude = $Claude -or -not $Codex
+$doCodex = $Codex -or -not $Claude
 $onWindows = ($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows
 $repo = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $repo 'templates'
@@ -99,37 +104,62 @@ function Place([string]$From, [string]$To, [switch]$Lf) {
     }
 }
 
+function Place-Text([string]$Text, [string]$To) {
+    # Place text as a file, with Unix line endings and no byte-order mark.
+    $tmp = [System.IO.Path]::GetTempFileName()
+    try {
+        [System.IO.File]::WriteAllBytes($tmp, $utf8.GetBytes($Text.Replace("`r`n", "`n")))
+        Place $tmp $To
+    } finally {
+        Remove-Item -LiteralPath $tmp -Force
+    }
+}
+
+function Place-Tree([string]$From, [string]$To) {
+    # Place every file under a folder of this repository. sh scripts get Unix line endings.
+    $dir = Join-Path $repo $From
+    foreach ($file in Get-ChildItem -LiteralPath $dir -Recurse -File -Force | Sort-Object FullName) {
+        $rel = $file.FullName.Substring($dir.Length).TrimStart('\', '/').Replace('\', '/')
+        Place $file.FullName "$To/$rel" -Lf:($file.Extension -eq '.sh')
+    }
+}
+
+function Place-HookScripts([string]$To) {
+    Place (Join-Path $repo 'hooks/python.sh') "$To/python.sh" -Lf
+    foreach ($script in 'block_destructive.py', 'require_tests.py', 'rules-reminder.md') {
+        Place (Join-Path $repo "hooks/$script") "$To/$script"
+    }
+}
+
 Place 'PROGRESS.md' 'PROGRESS.md'
 Place 'HANDOFF.md' 'HANDOFF.md'
 Place 'docs/plans/README.md' 'docs/plans/README.md'
 Place 'githooks/pre-commit' '.githooks/pre-commit' -Lf
 Place 'githooks/pre-push' '.githooks/pre-push' -Lf
-if (-not $Codex) {
+if ($doClaude) {
     Place 'CLAUDE.md' 'CLAUDE.md'
-    Place 'settings.json' '.claude/settings.json'
-} else {
+    Place 'settings.json' '.claude/settings.json'  # its hooks run the copies in .claude/hooks/
+    Place-Tree 'skills' '.claude/skills'
+    # The plugin's agents name its skills agent-workflow:<skill>; copied into the project they are just <skill>.
+    foreach ($agent in Get-ChildItem -LiteralPath (Join-Path $repo 'agents') -Filter '*.md' | Sort-Object Name) {
+        Place-Text ([System.IO.File]::ReadAllText($agent.FullName).Replace('agent-workflow:', '')) ".claude/agents/$($agent.Name)"
+    }
+    Place-HookScripts '.claude/hooks'
+}
+if ($doCodex) {
     Place 'AGENTS.md' 'AGENTS.md'
+    Place-Tree 'skills' '.agents/skills'  # Codex reads a project's skills from .agents/skills
     foreach ($agent in Get-ChildItem -LiteralPath (Join-Path $src 'codex/agents') -Filter '*.toml' | Sort-Object Name) {
         Place $agent.FullName ".codex/agents/$($agent.Name)"
     }
-    Place (Join-Path $repo 'hooks/python.sh') '.codex/hooks/python.sh' -Lf
-    foreach ($script in 'block_destructive.py', 'require_tests.py', 'rules-reminder.md') {
-        Place (Join-Path $repo "hooks/$script") ".codex/hooks/$script"
-    }
+    Place-HookScripts '.codex/hooks'
     # The plugin's Codex hooks, pointed at the copied scripts. Codex runs them from the session's folder.
     # command (Linux, macOS, WSL) starts at the git root, as in setup-project.sh; commandWindows runs in
     # cmd.exe on Windows and gets this folder's absolute path, so run the script again if the folder moves.
     $slashed = $target.Replace('\', '/')
     $base = if ($top) { '$(git rev-parse --show-toplevel)/' + $prefix } else { "$slashed/" }
     $json = [System.IO.File]::ReadAllText((Join-Path $repo 'hooks/codex-hooks.json'))
-    $json = $json.Replace('${PLUGIN_ROOT}/hooks/', "$base.codex/hooks/").Replace('%PLUGIN_ROOT%/hooks/', "$slashed/.codex/hooks/")
-    $tmp = [System.IO.Path]::GetTempFileName()
-    try {
-        [System.IO.File]::WriteAllBytes($tmp, $utf8.GetBytes($json.Replace("`r`n", "`n")))
-        Place $tmp '.codex/hooks.json'
-    } finally {
-        Remove-Item -LiteralPath $tmp -Force
-    }
+    Place-Text $json.Replace('${PLUGIN_ROOT}/hooks/', "$base.codex/hooks/").Replace('%PLUGIN_ROOT%/hooks/', "$slashed/.codex/hooks/") '.codex/hooks.json'
 }
 
 $runTests = Join-Path $target 'run_tests.sh'
@@ -146,6 +176,12 @@ if (-not (Test-Path -LiteralPath $runTests)) {
 }
 if (-not $onWindows -and (Get-Command chmod -ErrorAction SilentlyContinue)) {
     & chmod +x $runTests (Join-Path $target '.githooks/pre-commit') (Join-Path $target '.githooks/pre-push')
+    foreach ($folder in '.claude/skills', '.agents/skills') {
+        $dir = Join-Path $target $folder
+        if (Test-Path -LiteralPath $dir) {
+            Get-ChildItem -LiteralPath $dir -Recurse -File -Filter '*.sh' | ForEach-Object { & chmod +x $_.FullName }
+        }
+    }
 }
 
 Write-Output "Added the project files to $target."
@@ -154,7 +190,8 @@ if ($kept.Count -gt 0) {
     foreach ($file in $kept) { Write-Output "  $file" }
 }
 
-if ($Codex) { Write-Output 'In Codex, run /hooks (or open Settings > Hooks in the app) to review and trust .codex/hooks.json.' }
+Write-Output "The skills, agents and hooks are now in the project. If the agent-workflow plugin is also installed, turn it off here so they don't load twice."
+if ($doCodex) { Write-Output 'In Codex, run /hooks (or open Settings > Hooks in the app) to review and trust .codex/hooks.json.' }
 
 if (-not $top) {
     Write-Output "$target is not a git repository. Run 'git init', then run this script again."

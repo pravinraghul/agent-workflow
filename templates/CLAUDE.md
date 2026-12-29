@@ -2,7 +2,7 @@
 
 At the start of every session, read `PROGRESS.md` and `HANDOFF.md` before doing anything.
 
-This project uses the `agent-workflow` plugin. Before any feature, bug fix, test, refactor, review or document, use its `workflow` skill to pick the workflow.
+This project uses the `agent-workflow` skills and agents (in `.claude/` here, or from the plugin). Before any feature, bug fix, test, refactor, review or document, use the `workflow` skill to pick the workflow.
 
 ## Rules for every session
 

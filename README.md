@@ -19,7 +19,11 @@ Or in two steps, on any version with plugins:
 /plugin install agent-workflow@pravinraghul
 ```
 
-The hooks need Python 3.9 or later. The plugin install adds only the skills, agents and hooks. The project files are a separate step that you run once in each project:
+The hooks need Python 3.9 or later. The plugin install adds the skills, agents and hooks to Claude Code, not to your project.
+
+### Or copy everything into the project
+
+To see and keep the whole setup in the project folder, for example to commit it for your team, run the setup script once in each project. It needs no plugin:
 
 ```
 git clone https://github.com/pravinraghul/agent-workflow.git
@@ -32,7 +36,17 @@ On Windows, run the PowerShell version instead (see [Windows](#windows)):
 powershell -ExecutionPolicy Bypass -File agent-workflow\scripts\setup-project.ps1 C:\path\to\your\project
 ```
 
-It adds `CLAUDE.md`, `PROGRESS.md`, `HANDOFF.md`, `docs/plans/`, `.claude/settings.json` with the deny and ask rules, the git hooks and a `run_tests.sh` placeholder. It keeps any file the project already has and lists it so you can merge by hand. Put your test command in `run_tests.sh`, for example `make test` or `robot tests/`. Until you do, it fails on purpose, so Claude and the pre-commit hook ask for it.
+By default it sets up both Claude Code and Codex. Add `--claude` (`-Claude` in PowerShell) or `--codex` (`-Codex`) to set up only one.
+
+| For | It adds |
+| --- | --- |
+| Both | `PROGRESS.md`, `HANDOFF.md`, `docs/plans/`, the git hooks in `.githooks/` and a `run_tests.sh` placeholder |
+| Claude Code | `CLAUDE.md`; `.claude/skills/` (all 13 skills); `.claude/agents/` (the four agents); `.claude/hooks/` (the hook scripts); `.claude/settings.json` with the deny and ask rules and the three hooks, pointed at `.claude/hooks/` |
+| Codex | `AGENTS.md`; `.agents/skills/` (all 13 skills, where Codex reads a project's skills); `.codex/agents/` (the four agents); `.codex/hooks/` (the hook scripts); `.codex/hooks.json` pointed at them |
+
+It keeps any file the project already has and lists it so you can merge by hand. Put your test command in `run_tests.sh`, for example `make test` or `robot tests/`. Until you do, it fails on purpose, so Claude and the pre-commit hook ask for it. In Codex, trust the hooks once with `/hooks` (see [Codex](#codex)).
+
+Use the plugin or the project copy, not both. With both, each skill and agent shows twice and each hook runs twice. After running the setup script, turn the plugin off for that project: in Claude Code, `/plugin` and disable `agent-workflow`; in Codex, `/plugins`. Or run the script only for the parts the plugin doesn't carry: the copied `.claude/settings.json` deny rules, `CLAUDE.md` or `AGENTS.md` and the git hooks are useful with the plugin too, so delete `.claude/skills/`, `.claude/agents/`, `.agents/skills/` and the `hooks` part of `.claude/settings.json` if you keep the plugin.
 
 ## Codex
 
@@ -40,7 +54,7 @@ The same repository is a Codex plugin. Codex reads the same `skills/` folder and
 
 1. Add the marketplace: `codex plugin marketplace add pravinraghul/agent-workflow`.
 2. Install `agent-workflow`: in the CLI, run `/plugins`; in the desktop app, open the **Plugins** tab. Start a new session afterwards.
-3. Add the project files: `agent-workflow/scripts/setup-project.sh --codex /path/to/your/project`. It adds `AGENTS.md`, `PROGRESS.md`, `HANDOFF.md`, `docs/plans/`, the git hooks, `run_tests.sh`, the four agents in `.codex/agents/` and `.codex/hooks.json` with its scripts in `.codex/hooks/`. Run it again without `--codex` if the project also uses Claude Code.
+3. Add the project files: `agent-workflow/scripts/setup-project.sh --codex /path/to/your/project`. It adds `AGENTS.md`, `PROGRESS.md`, `HANDOFF.md`, `docs/plans/`, the git hooks, `run_tests.sh`, the skills in `.agents/skills/`, the four agents in `.codex/agents/` and `.codex/hooks.json` with its scripts in `.codex/hooks/`. Leave out `--codex` to set up Claude Code too. Steps 1 and 2 are optional once the project has its own copy; see [Or copy everything into the project](#or-copy-everything-into-the-project).
 4. Trust the hooks: Codex skips new or changed hooks until you review them with `/hooks` in the CLI, or **Settings > Hooks** in the desktop app.
 
 Differences from Claude Code:
@@ -55,13 +69,12 @@ Differences from Claude Code:
 
 Install [Git for Windows](https://git-scm.com/download/win) and Python 3.9 or later from [python.org](https://www.python.org/downloads/windows/) (or `winget install Python.Python.3.12`), which includes the `py` launcher. The git hooks and `run_tests.sh` are sh scripts; Git for Windows runs them with its own sh, so they work from PowerShell, cmd and Git Bash alike.
 
-1. Install the plugin in Claude Code or Codex as above. This adds the skills, agents and hooks only; it doesn't touch your project.
-2. In PowerShell, add the project files. Use `-Codex` for Codex, and run it again without `-Codex` if the project also uses Claude Code:
+1. Either install the plugin in Claude Code or Codex as above, or copy everything into the project in step 2. Not both, or the skills show twice.
+2. In PowerShell, set up the project. By default this copies the skills, agents and hooks for both Claude Code and Codex; add `-Claude` or `-Codex` for only one:
 
    ```
    git clone https://github.com/pravinraghul/agent-workflow.git
    powershell -ExecutionPolicy Bypass -File agent-workflow\scripts\setup-project.ps1 C:\path\to\your\project
-   powershell -ExecutionPolicy Bypass -File agent-workflow\scripts\setup-project.ps1 -Codex C:\path\to\your\project
    ```
 
    `setup-project.ps1` adds the same files as `setup-project.sh` and keeps any file the project already has. It writes the sh scripts with Unix line endings, which sh needs. `-ExecutionPolicy Bypass` applies to this one run, because Windows blocks downloaded scripts by default. In Git Bash, `setup-project.sh` works too.
@@ -83,7 +96,7 @@ How the hooks run on Windows:
 | `workflow` skill | `skills/workflow/` | picks one of the seven workflows at the start of a task |
 | 4 subagents | `agents/` | `mapper`, `implementer`, `tester`, `reviewer` |
 | 3 hooks | `hooks/` | block destructive commands, run the tests on Stop, repeat five rules on every prompt |
-| Project templates | `templates/` | copied into a project by `scripts/setup-project.sh`, or `scripts/setup-project.ps1` on Windows |
+| Project templates | `templates/` | copied into a project, with the skills, agents and hooks, by `scripts/setup-project.sh`, or `scripts/setup-project.ps1` on Windows |
 | Codex files | `plugin.json`, `.agents/plugins/marketplace.json`, `hooks/codex-hooks.json`, `templates/AGENTS.md`, `templates/codex/agents/` | the Codex manifest, marketplace, hooks, rules file and agents |
 
 Claude Code shows them under the plugin's name, for example `/agent-workflow:brainstorming` and `agent-workflow:reviewer`. If you also use the full Superpowers, Ponytail or P-stack plugins, turn them off in projects that use this one, because their startup instructions compete with this workflow.
@@ -174,4 +187,4 @@ The `workflow` skill is this repository's own. Left out on purpose: the rest of 
 
 ## Tests
 
-`python3 -m pytest tests` (needs pytest) checks both hooks with Claude Code and Codex sample input, the git hooks, both setup scripts with and without the Codex option (the PowerShell one only when `pwsh` is installed), the Windows hook commands, both sets of manifests, the Codex agents against the Claude ones, and that the plugin holds exactly the chosen skills and agents. The agent check needs Python 3.11 or later and is skipped on older versions. `claude plugin validate .` checks the Claude Code plugin and marketplace files.
+`python3 -m pytest tests` (needs pytest) checks both hooks with Claude Code and Codex sample input, the git hooks, both setup scripts for Claude Code, Codex and both (including that the copied skills match `skills/` and the copied hooks block a push) (the PowerShell one only when `pwsh` is installed), the Windows hook commands, both sets of manifests, the Codex agents against the Claude ones, and that the plugin holds exactly the chosen skills and agents. The agent check needs Python 3.11 or later and is skipped on older versions. `claude plugin validate .` checks the Claude Code plugin and marketplace files.

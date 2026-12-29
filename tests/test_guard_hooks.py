@@ -197,6 +197,13 @@ def test_settings_template_denies_push():
     assert "Bash(git push:*)" in settings["permissions"]["deny"]
 
 
+def test_settings_template_has_the_plugin_hooks_pointed_at_the_project():
+    settings = (REPO / "templates/settings.json").read_text()
+    plugin = (REPO / "hooks/hooks.json").read_text()
+    expected = plugin.replace("${CLAUDE_PLUGIN_ROOT}/hooks/", "${CLAUDE_PROJECT_DIR}/.claude/hooks/")
+    assert json.loads(settings)["hooks"] == json.loads(expected)["hooks"]
+
+
 def test_manifests_point_at_this_plugin():
     plugin = json.loads((REPO / ".claude-plugin/plugin.json").read_text())
     market = json.loads((REPO / ".claude-plugin/marketplace.json").read_text())
@@ -242,7 +249,7 @@ def run_setup(shell, *args):
         command = ["bash", REPO / "scripts/setup-project.sh"]
     else:  # the PowerShell script, with its own spelling of the option
         command = [PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", REPO / "scripts/setup-project.ps1"]
-        args = ["-Codex" if a == "--codex" else a for a in args]
+        args = [{"--codex": "-Codex", "--claude": "-Claude"}.get(a, a) for a in args]
     return subprocess.run([*command, *map(str, args)], capture_output=True, text=True)
 
 
@@ -258,9 +265,20 @@ def hooks_path(root):
     return subprocess.run(["git", "config", "core.hooksPath"], cwd=root, capture_output=True, text=True).stdout.strip()
 
 
+def skill_files(root):
+    return {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+
+
+def assert_skills_copied(folder):
+    assert skill_files(folder) == skill_files(REPO / "skills"), folder
+    for name in skill_files(folder):  # byte for byte, apart from line endings
+        assert (folder / name).read_bytes().replace(b"\r\n", b"\n") == \
+            (REPO / "skills" / name).read_bytes().replace(b"\r\n", b"\n"), name
+
+
 def test_setup_adds_project_files_and_keeps_existing_ones(project, setup):
     (project / "CLAUDE.md").write_text("mine")
-    result = setup(project)
+    result = setup("--claude", project)
     assert result.returncode == 0, result.stderr
     assert (project / "CLAUDE.md").read_text() == "mine" and "CLAUDE.md" in result.stdout
     for path in (".claude/settings.json", ".githooks/pre-push", ".githooks/pre-commit", "PROGRESS.md",
@@ -269,6 +287,41 @@ def test_setup_adds_project_files_and_keeps_existing_ones(project, setup):
     assert hooks_path(project) == ".githooks"
     assert subprocess.run(["sh", "run_tests.sh"], cwd=project, capture_output=True).returncode == 1
     assert not (project / "AGENTS.md").exists() and not (project / ".codex").exists()
+    assert not (project / ".agents").exists()
+
+
+def test_setup_copies_skills_agents_and_working_hooks_for_claude_code(project, setup):
+    result = setup("--claude", project)
+    assert result.returncode == 0, result.stderr
+    assert_skills_copied(project / ".claude/skills")
+    assert {p.stem for p in (project / ".claude/agents").glob("*.md")} == AGENTS
+    for agent in (project / ".claude/agents").glob("*.md"):
+        line = re.search(r"^skills: (.*)$", agent.read_text(), re.M).group(1)
+        assert all(name in EXPECTED_SKILLS for name in line.split(", ")), (agent.name, line)
+    hooks = json.loads((project / ".claude/settings.json").read_text())["hooks"]
+    assert "PLUGIN_ROOT" not in json.dumps(hooks)
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(project)}
+    pre = hooks["PreToolUse"][0]["hooks"][0]["command"]
+    event = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push"}})
+    assert subprocess.run(["sh", "-c", pre], input=event, text=True, capture_output=True, cwd=project,
+                          env=env).returncode == 2
+    remind = hooks["UserPromptSubmit"][0]["hooks"][0]["command"]
+    out = subprocess.run(["sh", "-c", remind], text=True, capture_output=True, cwd=project, env=env).stdout
+    assert out == (REPO / "hooks/rules-reminder.md").read_text()
+    assert "Kept" not in setup("--claude", project).stdout
+
+
+def test_setup_by_default_sets_up_claude_code_and_codex(project, setup):
+    result = setup(project)
+    assert result.returncode == 0, result.stderr
+    for path in ("CLAUDE.md", "AGENTS.md", ".claude/settings.json", ".claude/hooks/require_tests.py",
+                 ".codex/hooks.json", ".codex/hooks/require_tests.py"):
+        assert (project / path).exists(), path
+    assert_skills_copied(project / ".claude/skills")
+    assert_skills_copied(project / ".agents/skills")
+    assert {p.stem for p in (project / ".claude/agents").glob("*.md")} == AGENTS
+    assert {p.stem for p in (project / ".codex/agents").glob("*.toml")} == AGENTS
+    assert "turn it off" in result.stdout and "/hooks" in result.stdout
 
 
 def test_second_setup_lists_no_kept_files(project, setup):
@@ -422,6 +475,7 @@ def test_setup_codex_adds_agents_md_agents_and_working_hooks(project, setup):
     assert "/hooks" in result.stdout
     assert not (sub / "CLAUDE.md").exists() and not (sub / ".claude").exists()
     assert {p.stem for p in (sub / ".codex/agents").glob("*.toml")} == AGENTS
+    assert_skills_copied(sub / ".agents/skills")
     for path in ("AGENTS.md", ".codex/hooks/python.sh", ".codex/hooks/block_destructive.py", ".codex/hooks/require_tests.py",
                  ".codex/hooks/rules-reminder.md", ".githooks/pre-push", "run_tests.sh"):
         assert (sub / path).exists(), path
@@ -506,12 +560,14 @@ def test_powershell_setup_writes_windows_commands_and_unix_line_endings(project,
     # A clone made on Windows with core.autocrlf has CRLF templates; sh needs LF in what is copied.
     repo = tmp_path / "agent-workflow"
     shutil.copytree(REPO, repo, ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache"))
-    for name in ("templates/githooks/pre-commit", "templates/githooks/pre-push", "hooks/python.sh"):
+    for name in ("templates/githooks/pre-commit", "templates/githooks/pre-push", "hooks/python.sh",
+                 "skills/brainstorming/scripts/start-server.sh"):
         (repo / name).write_bytes((repo / name).read_bytes().replace(b"\n", b"\r\n"))
     result = subprocess.run([PWSH, "-NoProfile", "-File", repo / "scripts/setup-project.ps1", "--codex", project],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    for name in (".githooks/pre-commit", ".githooks/pre-push", ".codex/hooks/python.sh", "run_tests.sh"):
+    for name in (".githooks/pre-commit", ".githooks/pre-push", ".codex/hooks/python.sh", "run_tests.sh",
+                 ".agents/skills/brainstorming/scripts/start-server.sh"):
         assert b"\r" not in (project / name).read_bytes(), name
     hooks = json.loads((project / ".codex/hooks.json").read_bytes())["hooks"]  # also: no byte-order mark
     windows = hooks["PreToolUse"][0]["hooks"][0]["commandWindows"]

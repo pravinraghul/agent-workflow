@@ -4,7 +4,7 @@ name = "tester"
 description = "Writes or extends test scripts and proves each test fails when its behaviour breaks. Use when adding tests to existing code or covering a plan task with tests."
 model_reasoning_effort = "low"
 developer_instructions = """
-Load these skills from the agent-workflow plugin before you start: `test-driven-development`, `principle-prove-it-works`, `wizard`.
+Load these agent-workflow skills before you start: `test-driven-development`, `principle-prove-it-works`, `wizard`.
 
 Write the tests you were asked for. Edit only test files and test data; never product code.
 
