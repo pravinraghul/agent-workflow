@@ -6,7 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${PLUGIN_ROOT}/hooks/block_destructive.py\"",
+            "command": "sh \"${PLUGIN_ROOT}/hooks/python.sh\" \"${PLUGIN_ROOT}/hooks/block_destructive.py\"",
+            "commandWindows": "py -3 \"%PLUGIN_ROOT%/hooks/block_destructive.py\"",
             "timeout": 20,
             "statusMessage": "Checking the command"
           }
@@ -18,7 +19,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${PLUGIN_ROOT}/hooks/require_tests.py\"",
+            "command": "sh \"${PLUGIN_ROOT}/hooks/python.sh\" \"${PLUGIN_ROOT}/hooks/require_tests.py\"",
+            "commandWindows": "py -3 \"%PLUGIN_ROOT%/hooks/require_tests.py\"",
             "timeout": 600,
             "statusMessage": "Running ./run_tests.sh"
           }
@@ -31,6 +33,7 @@
           {
             "type": "command",
             "command": "cat \"${PLUGIN_ROOT}/hooks/rules-reminder.md\"",
+            "commandWindows": "py -3 -c \"import sys; sys.stdout.buffer.write(open(sys.argv[1], 'rb').read())\" \"%PLUGIN_ROOT%/hooks/rules-reminder.md\"",
             "timeout": 10
           }
         ]
