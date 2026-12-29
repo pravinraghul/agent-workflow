@@ -1,15 +1,14 @@
-"""Stop hook: run ./run_tests.sh before the agent finishes, and send it back to work if the tests fail.
+"""Stop hook: run .workflow/run_tests.py before the agent finishes, and send it back to work if the tests fail.
 
 - Runs only when the working tree differs from the last commit and from the last state that passed,
   so a turn that changes no files does not run the tests again.
 - Lets the second stop through (stop_hook_active), so it can never loop.
-- Does nothing when the project has no run_tests.sh.
+- Does nothing when the project has no .workflow/run_tests.py.
 Exit code 2 keeps the agent working and shows it the message on stderr, in Claude Code and in Codex.
 """
 import hashlib
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -37,25 +36,12 @@ def tree_state(root):
     return digest.hexdigest()
 
 
-def find_sh():
-    """sh on PATH, or on Windows the one that comes with Git for Windows (Git\\usr\\bin\\sh.exe)."""
-    found = shutil.which("sh")
-    if found or os.name != "nt":
-        return found
-    try:  # git --exec-path is, for example, C:/Program Files/Git/mingw64/libexec/git-core
-        exec_path = subprocess.run(["git", "--exec-path"], capture_output=True, text=True).stdout.strip()
-        git_root = Path(exec_path).parents[2]
-    except (OSError, IndexError):
-        return None
-    for candidate in (git_root / "usr/bin/sh.exe", git_root / "bin/sh.exe"):
-        if candidate.is_file():
-            return str(candidate)
-    return None
+TESTS = Path(".workflow/run_tests.py")
 
 
-def run_tests(root, sh):
-    proc = subprocess.Popen([sh, "run_tests.sh"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, start_new_session=True)
+def run_tests(root):
+    proc = subprocess.Popen([sys.executable, str(TESTS)], cwd=root, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, start_new_session=True)
     try:
         output, _ = proc.communicate(timeout=TIMEOUT)
         return proc.returncode, output
@@ -73,7 +59,7 @@ def main():
     if event.get("stop_hook_active"):
         return
     root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or ".")
-    if not (root / "run_tests.sh").exists():
+    if not (root / TESTS).exists():
         return
     state = tree_state(root)
     marker = None
@@ -83,18 +69,13 @@ def main():
         marker = root / git(root, "rev-parse", "--git-path", "agent-tests-passed").stdout.decode().strip()
         if marker.exists() and marker.read_text() == state:
             return
-    sh = find_sh()
-    if sh is None:
-        print("./run_tests.sh needs sh, and none was found. On Windows, install Git for Windows. "
-              "Tell the user the tests did not run.", file=sys.stderr)
-        sys.exit(2)
-    code, output = run_tests(root, sh)
+    code, output = run_tests(root)
     if code is None:
-        print(f"./run_tests.sh ran longer than {TIMEOUT} s. Tell the user the tests did not finish.", file=sys.stderr)
+        print(f"{TESTS.as_posix()} ran longer than {TIMEOUT} s. Tell the user the tests did not finish.", file=sys.stderr)
         sys.exit(2)
     if code != 0:
         tail = "\n".join(output.splitlines()[-40:])
-        print(f"./run_tests.sh failed (exit {code}). Fix it before you finish, "
+        print(f"{TESTS.as_posix()} failed (exit {code}). Fix it before you finish, "
               f"or tell the user why you cannot.\n{tail}", file=sys.stderr)
         sys.exit(2)
     if marker:

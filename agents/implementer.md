@@ -2,7 +2,7 @@
 name: implementer
 description: Does one task from a plan in docs/plans/, test first, with the smallest change. Use for each plan task.
 tools: Read, Grep, Glob, Bash, Edit, Write
-skills: agent-workflow:test-driven-development, agent-workflow:ponytail
+skills: test-driven-development, ponytail
 model: sonnet
 ---
 

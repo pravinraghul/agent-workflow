@@ -1,8 +1,14 @@
 #!/bin/sh
-# Refuse the commit when ./run_tests.sh fails. Skip once with: git commit --no-verify
+# Refuse the commit when .workflow/run_tests.py fails. Skip once with: git commit --no-verify
 cd "$(dirname "$0")/.." || exit 1
-[ -f run_tests.sh ] || exit 0
-if ! sh run_tests.sh; then
-  echo "pre-commit: ./run_tests.sh failed, so the commit was refused." >&2
-  exit 1
-fi
+[ -f .workflow/run_tests.py ] || exit 0
+# python3 on Linux and macOS; python or the py launcher on Windows, where python3 is often a Store placeholder.
+for py in python3 python "py -3"; do
+  if $py -c 'import sys; sys.exit(sys.version_info < (3, 9))' </dev/null >/dev/null 2>&1; then
+    $py .workflow/run_tests.py && exit 0
+    echo "pre-commit: .workflow/run_tests.py failed, so the commit was refused." >&2
+    exit 1
+  fi
+done
+echo "pre-commit: no Python 3.9 or later was found, so the tests did not run and the commit was refused." >&2
+exit 1

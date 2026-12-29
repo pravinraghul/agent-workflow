@@ -4,7 +4,7 @@ name = "implementer"
 description = "Does one task from a plan in docs/plans/, test first, with the smallest change. Use for each plan task."
 model_reasoning_effort = "medium"
 developer_instructions = """
-Load these skills from the agent-workflow plugin before you start: `test-driven-development`, `ponytail`.
+Load these agent-workflow skills before you start: `test-driven-development`, `ponytail`.
 
 Do only the task you were given, by following `test-driven-development` and then `ponytail`.
 

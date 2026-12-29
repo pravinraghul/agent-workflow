@@ -1,0 +1,43 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"{HOOKS}/python.sh\" \"{HOOKS}/block_destructive.py\"",
+            "commandWindows": "py -3 \"{HOOKS_WINDOWS}/block_destructive.py\"",
+            "timeout": 20,
+            "statusMessage": "Checking the command"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"{HOOKS}/python.sh\" \"{HOOKS}/require_tests.py\"",
+            "commandWindows": "py -3 \"{HOOKS_WINDOWS}/require_tests.py\"",
+            "timeout": 600,
+            "statusMessage": "Running .workflow/run_tests.py"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat \"{HOOKS}/rules-reminder.md\"",
+            "commandWindows": "py -3 -c \"import sys; sys.stdout.buffer.write(open(sys.argv[1], 'rb').read())\" \"{HOOKS_WINDOWS}/rules-reminder.md\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
