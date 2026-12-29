@@ -1,0 +1,4 @@
+# Keep Unix line endings in the files that sh runs, also when Git on Windows checks out with core.autocrlf.
+*.sh text eol=lf
+templates/githooks/* text eol=lf
+hooks/*.py text eol=lf

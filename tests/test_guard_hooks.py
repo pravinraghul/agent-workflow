@@ -234,15 +234,31 @@ def test_pre_commit_runs_the_tests(project):
 
 # --- skills and install ---------------------------------------------------------------------------
 
-def setup(*args):
-    return subprocess.run(["bash", REPO / "scripts/setup-project.sh", *map(str, args)], capture_output=True, text=True)
+PWSH = shutil.which("pwsh") or shutil.which("powershell")
+
+
+def run_setup(shell, *args):
+    if shell == "bash":
+        command = ["bash", REPO / "scripts/setup-project.sh"]
+    else:  # the PowerShell script, with its own spelling of the option
+        command = [PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", REPO / "scripts/setup-project.ps1"]
+        args = ["-Codex" if a == "--codex" else a for a in args]
+    return subprocess.run([*command, *map(str, args)], capture_output=True, text=True)
+
+
+@pytest.fixture(params=["bash", "pwsh"])
+def setup(request):
+    """Runs scripts/setup-project.sh, then the same test again with scripts/setup-project.ps1."""
+    if request.param == "pwsh" and not PWSH:
+        pytest.skip("PowerShell (pwsh) is not installed")
+    return lambda *args: run_setup(request.param, *args)
 
 
 def hooks_path(root):
     return subprocess.run(["git", "config", "core.hooksPath"], cwd=root, capture_output=True, text=True).stdout.strip()
 
 
-def test_setup_adds_project_files_and_keeps_existing_ones(project):
+def test_setup_adds_project_files_and_keeps_existing_ones(project, setup):
     (project / "CLAUDE.md").write_text("mine")
     result = setup(project)
     assert result.returncode == 0, result.stderr
@@ -255,20 +271,20 @@ def test_setup_adds_project_files_and_keeps_existing_ones(project):
     assert not (project / "AGENTS.md").exists() and not (project / ".codex").exists()
 
 
-def test_second_setup_lists_no_kept_files(project):
+def test_second_setup_lists_no_kept_files(project, setup):
     setup(project)
     result = setup(project)
     assert result.returncode == 0 and "Kept" not in result.stdout
 
 
-def test_setup_keeps_an_existing_hooks_path(project):
+def test_setup_keeps_an_existing_hooks_path(project, setup):
     subprocess.run(["git", "config", "core.hooksPath", ".husky"], cwd=project, check=True)
     result = setup(project)
     assert hooks_path(project) == ".husky"
     assert "NOT on" in result.stdout
 
 
-def test_setup_in_a_subfolder_points_git_at_its_hooks(project):
+def test_setup_in_a_subfolder_points_git_at_its_hooks(project, setup):
     sub = project / "fw"
     sub.mkdir()
     setup(sub)
@@ -398,7 +414,7 @@ def test_agents_md_has_five_rules_and_seven_workflows():
     assert re.findall(r"^(\d)\. \*\*", text, re.M) == list("1234567")
 
 
-def test_setup_codex_adds_agents_md_agents_and_working_hooks(project):
+def test_setup_codex_adds_agents_md_agents_and_working_hooks(project, setup):
     sub = project / "fw"
     sub.mkdir()
     result = setup("--codex", sub)
@@ -406,7 +422,7 @@ def test_setup_codex_adds_agents_md_agents_and_working_hooks(project):
     assert "/hooks" in result.stdout
     assert not (sub / "CLAUDE.md").exists() and not (sub / ".claude").exists()
     assert {p.stem for p in (sub / ".codex/agents").glob("*.toml")} == AGENTS
-    for path in ("AGENTS.md", ".codex/hooks/block_destructive.py", ".codex/hooks/require_tests.py",
+    for path in ("AGENTS.md", ".codex/hooks/python.sh", ".codex/hooks/block_destructive.py", ".codex/hooks/require_tests.py",
                  ".codex/hooks/rules-reminder.md", ".githooks/pre-push", "run_tests.sh"):
         assert (sub / path).exists(), path
     hooks = json.loads((sub / ".codex/hooks.json").read_text())["hooks"]
@@ -426,3 +442,84 @@ def test_codex_can_pick_every_skill_by_itself():
     # and the workflow and agents expect to load every skill by name.
     for policy in (REPO / "skills").glob("*/agents/openai.yaml"):
         assert "allow_implicit_invocation: false" not in policy.read_text(), policy
+
+
+# --- Windows ----------------------------------------------------------------------------------------
+
+def test_python_launcher_passes_stdin_and_the_exit_code():
+    event = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push"}})
+    result = subprocess.run(["sh", HOOKS / "python.sh", HOOKS / "block_destructive.py"], input=event,
+                            capture_output=True, text=True)
+    assert result.returncode == 2 and "push" in result.stderr
+
+
+def test_python_launcher_skips_a_python3_that_does_not_run(tmp_path):
+    # On Windows, python3 is often the Microsoft Store placeholder, which only prints a message.
+    (tmp_path / "python3").write_text("#!/bin/sh\necho 'Python was not found' >&2\nexit 49\n")
+    (tmp_path / "python3").chmod(0o755)
+    (tmp_path / "python").symlink_to(sys.executable)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+    event = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git status"}})
+    result = subprocess.run(["sh", HOOKS / "python.sh", HOOKS / "block_destructive.py"], input=event,
+                            capture_output=True, text=True, env=env)
+    assert result.returncode == 0 and "not found" not in result.stderr
+
+
+def test_codex_windows_commands_run_the_same_scripts():
+    # Codex runs commandWindows with cmd.exe /C on Windows. Stand in for cmd and py -3 here.
+    hooks = json.loads((REPO / "hooks/codex-hooks.json").read_text())["hooks"]
+    commands = {event: groups[0]["hooks"][0]["commandWindows"] for event, groups in hooks.items()}
+    for command in commands.values():
+        assert command.startswith("py -3 ") and "%PLUGIN_ROOT%/hooks/" in command and "\\" not in command
+    def run(event, stdin=""):
+        line = commands[event].replace("%PLUGIN_ROOT%", str(REPO)).replace("py -3", shlex.quote(sys.executable), 1)
+        return subprocess.run(["sh", "-c", line], input=stdin, capture_output=True, text=True)
+    assert run("PreToolUse", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push"}})).returncode == 2
+    assert run("UserPromptSubmit").stdout == (REPO / "hooks/rules-reminder.md").read_text()
+
+
+def test_stop_hook_finds_git_for_windows_sh(tmp_path, monkeypatch):
+    sys.path.insert(0, str(HOOKS))
+    try:
+        import require_tests
+    finally:
+        sys.path.remove(str(HOOKS))
+    sh = tmp_path / "Git/usr/bin/sh.exe"
+    sh.parent.mkdir(parents=True)
+    sh.write_text("")
+    monkeypatch.setattr(require_tests, "os", type("os", (), {"name": "nt"}))  # Windows, for find_sh only
+    monkeypatch.setattr(require_tests.shutil, "which", lambda name: None)
+    monkeypatch.setattr(require_tests.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a, 0, stdout=f"{tmp_path}/Git/mingw64/libexec/git-core\n"))
+    assert require_tests.find_sh() == str(sh)
+    sh.unlink()
+    assert require_tests.find_sh() is None
+
+
+def test_setup_on_linux_drops_the_windows_commands(project):
+    run_setup("bash", "--codex", project)
+    assert "commandWindows" not in (project / ".codex/hooks.json").read_text()
+
+
+@pytest.mark.skipif(not PWSH, reason="PowerShell (pwsh) is not installed")
+def test_powershell_setup_writes_windows_commands_and_unix_line_endings(project, tmp_path):
+    # A clone made on Windows with core.autocrlf has CRLF templates; sh needs LF in what is copied.
+    repo = tmp_path / "agent-workflow"
+    shutil.copytree(REPO, repo, ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache"))
+    for name in ("templates/githooks/pre-commit", "templates/githooks/pre-push", "hooks/python.sh"):
+        (repo / name).write_bytes((repo / name).read_bytes().replace(b"\n", b"\r\n"))
+    result = subprocess.run([PWSH, "-NoProfile", "-File", repo / "scripts/setup-project.ps1", "--codex", project],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    for name in (".githooks/pre-commit", ".githooks/pre-push", ".codex/hooks/python.sh", "run_tests.sh"):
+        assert b"\r" not in (project / name).read_bytes(), name
+    hooks = json.loads((project / ".codex/hooks.json").read_bytes())["hooks"]  # also: no byte-order mark
+    windows = hooks["PreToolUse"][0]["hooks"][0]["commandWindows"]
+    assert windows == f'py -3 "{project.as_posix()}/.codex/hooks/block_destructive.py"'
+
+
+@pytest.mark.skipif(not PWSH, reason="PowerShell (pwsh) is not installed")
+def test_powershell_setup_prints_help_and_fails_on_a_missing_folder(tmp_path):
+    script = ["-NoProfile", "-File", REPO / "scripts/setup-project.ps1"]
+    assert "-Codex" in subprocess.run([PWSH, *script], capture_output=True, text=True).stdout
+    assert subprocess.run([PWSH, *script, tmp_path / "missing"], capture_output=True, text=True).returncode != 0

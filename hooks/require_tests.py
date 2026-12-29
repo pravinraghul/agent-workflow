@@ -9,6 +9,7 @@ Exit code 2 keeps the agent working and shows it the message on stderr, in Claud
 import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -36,8 +37,24 @@ def tree_state(root):
     return digest.hexdigest()
 
 
-def run_tests(root):
-    proc = subprocess.Popen(["sh", "run_tests.sh"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+def find_sh():
+    """sh on PATH, or on Windows the one that comes with Git for Windows (Git\\usr\\bin\\sh.exe)."""
+    found = shutil.which("sh")
+    if found or os.name != "nt":
+        return found
+    try:  # git --exec-path is, for example, C:/Program Files/Git/mingw64/libexec/git-core
+        exec_path = subprocess.run(["git", "--exec-path"], capture_output=True, text=True).stdout.strip()
+        git_root = Path(exec_path).parents[2]
+    except (OSError, IndexError):
+        return None
+    for candidate in (git_root / "usr/bin/sh.exe", git_root / "bin/sh.exe"):
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def run_tests(root, sh):
+    proc = subprocess.Popen([sh, "run_tests.sh"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, start_new_session=True)
     try:
         output, _ = proc.communicate(timeout=TIMEOUT)
@@ -66,7 +83,12 @@ def main():
         marker = root / git(root, "rev-parse", "--git-path", "agent-tests-passed").stdout.decode().strip()
         if marker.exists() and marker.read_text() == state:
             return
-    code, output = run_tests(root)
+    sh = find_sh()
+    if sh is None:
+        print("./run_tests.sh needs sh, and none was found. On Windows, install Git for Windows. "
+              "Tell the user the tests did not run.", file=sys.stderr)
+        sys.exit(2)
+    code, output = run_tests(root, sh)
     if code is None:
         print(f"./run_tests.sh ran longer than {TIMEOUT} s. Tell the user the tests did not finish.", file=sys.stderr)
         sys.exit(2)
