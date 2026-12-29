@@ -2,7 +2,7 @@
 name: tester
 description: Writes or extends test scripts and proves each test fails when its behaviour breaks. Use when adding tests to existing code or covering a plan task with tests.
 tools: Read, Grep, Glob, Bash, Edit, Write
-skills: agent-workflow:test-driven-development, agent-workflow:principle-prove-it-works, agent-workflow:wizard
+skills: test-driven-development, principle-prove-it-works, wizard
 model: haiku
 ---
 

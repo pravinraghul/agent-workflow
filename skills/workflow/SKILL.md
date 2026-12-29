@@ -10,10 +10,10 @@ Superpowers is the base workflow. Ponytail keeps each change small and reviews i
 Name the workflow you picked in one line, then follow it. Load each skill when its step starts, not before.
 
 - Save plans in `docs/plans/` and designs in `docs/designs/`, whatever path a skill names.
-- When a skill points to a skill that is not in this plugin, such as `subagent-driven-development`, `executing-plans`, `using-git-worktrees` or `finishing-a-development-branch`, skip it and come back here.
-- After each plan task, update `PROGRESS.md` and `HANDOFF.md` if the project has them.
+- When a skill points to a skill that is not in this set, such as `subagent-driven-development`, `executing-plans`, `using-git-worktrees` or `finishing-a-development-branch`, skip it and come back here.
+- Read `.sessions/handoff.md` first. After each plan task, and before you stop, update it: tick the checklist and rewrite where you stopped.
 
-## Skills in this plugin
+## Skills in this set
 
 | Job | Skill | Pack |
 | --- | --- | --- |
@@ -32,12 +32,12 @@ Name the workflow you picked in one line, then follow it. Load each skill when i
 
 ## Subagents
 
-The plugin's agents are `agent-workflow:mapper`, `agent-workflow:implementer`, `agent-workflow:tester` and `agent-workflow:reviewer`; the steps below call them by their short names. Copied into a project, they are `.claude/agents/` with the same short names; in Codex they are the custom agents of those names in `.codex/agents/`. Give each one only the task, the files and the test command. Run one `implementer` per plan task, then `reviewer`, then the next task. Keep the plan and results in this session, not the code reading.
+The agents are `mapper`, `implementer`, `tester` and `reviewer`: in Claude Code in `.claude/agents/`, in Codex the custom agents of those names in `.codex/agents/`. Give each one only the task, the files and the test command. Run one `implementer` per plan task, then `reviewer`, then the next task. Keep the plan and results in this session, not the code reading.
 
 ## Pick the workflow
 
 1. **New feature or test suite:** brainstorming → writing-plans → `implementer` per task (test-driven-development + ponytail; `wizard` for bench steps) → `reviewer` → verification-before-completion.
-2. **Existing repo, add a feature:** `mapper` (map + blast-radius) → `./run_tests.sh` for a green baseline → brainstorming → writing-plans → `implementer` per task → full suite again: nothing that passed may fail → `reviewer`.
+2. **Existing repo, add a feature:** `mapper` (map + blast-radius) → `.workflow/run_tests.py` for a green baseline → brainstorming → writing-plans → `implementer` per task → full suite again: nothing that passed may fail → `reviewer`.
 3. **Bug or failing test:** systematic-debugging (cause first; `wizard` for a bench repro) → failing repro test → ponytail fix → blast-radius on callers → `reviewer` → verification-before-completion.
 4. **Tests for old code:** `mapper` (risky paths first) → writing-plans (one task per behaviour) → `tester` per task (test-driven-development, principle-prove-it-works, `wizard`) → technical-writing + unslop for the test spec → `reviewer`.
 5. **Refactor or cleanup:** green baseline → `mapper` (blast-radius) → writing-plans (small steps, green after each) → `implementer` per step with ponytail → `reviewer` → verification-before-completion.

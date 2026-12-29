@@ -2,7 +2,7 @@
 name: mapper
 description: Maps a codebase or one area of it before a change, read-only. Use before planning a feature, a bug fix or new tests in an existing repository.
 tools: Read, Grep, Glob, Bash
-skills: agent-workflow:blast-radius
+skills: blast-radius
 model: haiku
 ---
 
