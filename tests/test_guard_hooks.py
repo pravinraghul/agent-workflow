@@ -240,10 +240,103 @@ def test_pre_commit_runs_the_tests(project):
     assert subprocess.run(["sh", hook], cwd=project, capture_output=True).returncode == 0
 
 
+
+# --- code-review-graph ----------------------------------------------------------------------------
+
+FAKE_CRG = """#!{python}
+# Stands in for code-review-graph: logs its arguments, builds an empty graph, fails when FAKE_CRG_FAIL is set.
+import os, sys
+from pathlib import Path
+with open(os.environ["FAKE_CRG_LOG"], "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+repo = Path(sys.argv[sys.argv.index("--repo") + 1])
+if sys.argv[1] == "build":
+    (repo / ".code-review-graph").mkdir(exist_ok=True)
+    (repo / ".code-review-graph/graph.db").write_text("")
+sys.exit(1 if os.environ.get("FAKE_CRG_FAIL") else 0)
+"""
+
+
+@pytest.fixture
+def fake_crg(tmp_path, monkeypatch):
+    """A code-review-graph command on PATH. Returns (its path, a function that reads the calls it got)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    crg = bin_dir / "code-review-graph"
+    crg.write_text(FAKE_CRG.format(python=sys.executable))
+    crg.chmod(0o755)
+    log = tmp_path / "crg.log"
+    monkeypatch.setenv("FAKE_CRG_LOG", str(log))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return crg, lambda: log.read_text().splitlines() if log.exists() else []
+
+
+def commit(root, name):
+    (root / name).write_text(name)
+    git(root, "add", name)
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", name], cwd=root,
+                          capture_output=True, text=True)
+
+
+def test_post_commit_updates_the_graph_only_once_it_is_built(project, fake_crg):
+    _, calls = fake_crg
+    shutil.copytree(REPO / "templates/githooks", project / ".githooks")
+    git(project, "config", "core.hooksPath", ".githooks")
+    set_tests(project, 0)
+    assert commit(project, "b.txt").returncode == 0 and calls() == []
+    (project / ".code-review-graph").mkdir()
+    (project / ".code-review-graph/graph.db").write_text("")
+    assert commit(project, "c.txt").returncode == 0
+    assert calls() == [f"update --repo {project} --quiet"]
+
+
+def test_post_commit_never_fails_the_commit(project, fake_crg, monkeypatch):
+    monkeypatch.setenv("FAKE_CRG_FAIL", "1")
+    hook = REPO / "templates/githooks/post-commit"
+    (project / ".code-review-graph").mkdir()
+    (project / ".code-review-graph/graph.db").write_text("")
+    result = subprocess.run(["sh", hook], cwd=project, capture_output=True, text=True)
+    assert result.returncode == 0 and "did not run" in result.stderr
+
+
+def test_setup_sets_up_code_review_graph_when_installed(project, fake_crg):
+    crg, calls = fake_crg
+    result = run_setup(project, crg=str(crg))
+    assert result.returncode == 0, result.stderr
+    flags = f"--no-hooks --no-skills --no-instructions -y --repo {project}"
+    assert calls() == [f"install --platform claude {flags}", f"install --platform codex {flags}",
+                       f"build --quiet --repo {project}"]
+    assert "post-commit" in result.stdout and (project / ".githooks/post-commit").exists()
+    assert (project / ".gitignore").read_text() == ".sessions/\n.workflow/\n.code-review-graph/\n"
+    again = run_setup(project, crg=str(crg))  # the graph exists: no second build, no second .gitignore line
+    assert calls()[3:] == calls()[:2] and ".gitignore" not in again.stdout
+
+
+def test_setup_for_one_tool_sets_up_the_graph_for_that_tool_only(project, fake_crg):
+    crg, calls = fake_crg
+    run_setup("--codex", project, crg=str(crg))
+    assert [c.split()[:3] for c in calls()] == [["install", "--platform", "codex"], ["build", "--quiet", "--repo"]]
+
+
+def test_setup_without_code_review_graph_says_how_to_install_it(project):
+    result = run_setup(project)
+    assert result.returncode == 0 and "pip install code-review-graph" in result.stdout
+    assert ".code-review-graph" not in (project / ".gitignore").read_text()
+
+
+def test_setup_carries_on_when_code_review_graph_fails(project, fake_crg, monkeypatch):
+    crg, _ = fake_crg
+    monkeypatch.setenv("FAKE_CRG_FAIL", "1")
+    result = run_setup(project, crg=str(crg))
+    assert result.returncode == 0 and "failed" in result.stdout and "again" in result.stdout
+
+
 # --- setup_project.py -----------------------------------------------------------------------------
 
-def run_setup(*args, repo=REPO):
-    return subprocess.run([sys.executable, repo / "setup_project.py", *map(str, args)], capture_output=True, text=True)
+def run_setup(*args, repo=REPO, crg=""):
+    """Run setup_project.py. crg is the code-review-graph command it finds; empty means not installed."""
+    return subprocess.run([sys.executable, repo / "setup_project.py", *map(str, args)], capture_output=True, text=True,
+                          env={**os.environ, "CODE_REVIEW_GRAPH": crg})
 
 
 @pytest.fixture

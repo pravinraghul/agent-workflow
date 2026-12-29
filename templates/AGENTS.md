@@ -4,6 +4,8 @@ At the start of every session, read `.sessions/handoff.md` before doing anything
 
 This project uses the `agent-workflow` skills in `.agents/skills/` and agents in `.codex/agents/`. Before any feature, bug fix, test, refactor, review or document, use the `workflow` skill to pick the workflow, or pick one from the list below.
 
+If the project has `.code-review-graph/`, use the code-review-graph MCP tools to find code, callers and the blast radius of a change before reading many files. The graph updates after each commit, so the source wins where they differ.
+
 ## Rules for every session
 
 - Read `.sessions/handoff.md` first; update it after each plan task and before you stop.

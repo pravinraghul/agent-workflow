@@ -1,0 +1,18 @@
+#!/bin/sh
+# After each commit, update the code-review-graph graph with the files that changed (an incremental update).
+# Does nothing until setup_project.py has built the graph, and never fails: the commit is already made.
+top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+[ -f "$top/.code-review-graph/graph.db" ] || exit 0
+if command -v code-review-graph >/dev/null 2>&1; then
+  code-review-graph update --repo "$top" --quiet >/dev/null 2>&1 && exit 0
+else
+  # Installed but not on PATH, as pip leaves it on Windows: run the module with the Python that has it.
+  for py in python3 python "py -3"; do
+    if $py -c 'import code_review_graph' </dev/null >/dev/null 2>&1; then
+      $py -m code_review_graph update --repo "$top" --quiet >/dev/null 2>&1 && exit 0
+      break
+    fi
+  done
+fi
+echo "post-commit: the code-review-graph update did not run. Run 'code-review-graph update' yourself." >&2
+exit 0

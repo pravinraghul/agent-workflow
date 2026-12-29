@@ -22,6 +22,7 @@ It sets up Claude Code and Codex. Add `--claude` or `--codex` before the folder 
 | Claude Code | `CLAUDE.md`; the skills in `.claude/skills/`; the four agents in `.claude/agents/`; the hook scripts in `.claude/hooks/`; `.claude/settings.json` with the deny and ask rules and the three hooks |
 | Codex | `AGENTS.md`; the skills in `.agents/skills/`, where Codex reads a project's skills; the four agents in `.codex/agents/`; the hook scripts in `.codex/hooks/`; `.codex/hooks.json` |
 | Both | `.sessions/handoff.md`, `.workflow/run_tests.py`, `docs/plans/` and the git hooks in `.githooks/`, which it turns on with `core.hooksPath` |
+| code-review-graph, when installed | its MCP server for each tool, and the graph in `.code-review-graph/`; see [Code review graph](#code-review-graph) |
 
 It adds `.sessions/` and `.workflow/` to the project's `.gitignore`, appending to the file you have. Those two folders are your own notes and setup. Everything else, `.claude/`, `.codex/`, `.agents/`, `CLAUDE.md` and `AGENTS.md`, is meant to be committed so the whole team gets the same setup.
 
@@ -32,6 +33,22 @@ Then:
 3. Fill in the project facts at the end of `CLAUDE.md` and `AGENTS.md`.
 
 To update a project to a newer version of this repository, `git pull` here and run the script again; delete a copied file first if you want its new version.
+
+## Code review graph
+
+[code-review-graph](https://github.com/tirth8205/code-review-graph) builds a local map of the code: functions, classes, who calls what, and which tests cover them. Its MCP server lets the agent find code and the blast radius of a change without reading every file. It is optional. To use it, install it before you run the setup script:
+
+```
+pip install code-review-graph
+```
+
+When it is installed, `setup_project.py` also:
+
+- registers its MCP server for Claude Code in `.mcp.json`, and for Codex in `~/.codex/config.toml`, Codex's own settings file in your home folder
+- builds the graph in `.code-review-graph/`, once, and adds that folder to `.gitignore`, because the graph holds paths on your machine and anyone can build it again
+- turns on the git `post-commit` hook, which updates the graph with the files each commit changed
+
+The graph is updated after each commit only, so files changed since the last commit may differ from it. Restart Claude Code or Codex after setup to load the server. Its own agent hooks, generated skills and `CLAUDE.md` text are left out; the templates already tell the agent to use the graph. When it is not installed, the script says so and skips this part. If you install it later, run the script again. `.mcp.json` holds full paths on your machine, so decide whether your team should commit it.
 
 If you installed the earlier `agent-workflow` plugin, uninstall it (`/plugin` in Claude Code, `/plugins` in Codex), or the skills show twice and each hook runs twice.
 
@@ -116,6 +133,7 @@ The main session holds the plan and the results: one fresh `implementer` per tas
 | `rules-reminder.md` (UserPromptSubmit) | `.claude/hooks/`, `.codex/hooks/` | adds the five key rules to every prompt, so they survive long sessions |
 | `permissions.deny` and `ask` | `.claude/settings.json` | refuses push, `reset --hard`, `clean`, `branch -D` and `rm -rf`; asks before commit, merge, rebase and switching to `main` |
 | `pre-commit` | `.githooks/` | refuses a commit when `.workflow/run_tests.py` fails |
+| `post-commit` | `.githooks/` | not a block: updates the code-review-graph graph after each commit, when the graph exists, and never fails the commit |
 | `pre-push` | `.githooks/` | refuses every push, as a last guard. You push yourself with `ALLOW_PUSH=1 git push`; `--no-verify` also skips it, which is why the hook and deny rules refuse every `git push` from the agent. |
 
 Limits:
@@ -147,4 +165,4 @@ The `workflow` skill is this repository's own. Left out on purpose: the rest of 
 
 ## Tests
 
-`python -m pytest tests` (needs pytest) checks both hooks with Claude Code and Codex sample input, the git hooks, `setup_project.py` for Claude Code, Codex and both (the copied skills match `skills/`, the copied hooks block a push and run the tests, `.gitignore` gets `.sessions/` and `.workflow/` once, existing files are kept, Unix line endings from a Windows checkout), the Windows hook commands, the Codex agents against the Claude ones, and that the repository holds exactly the chosen skills and agents. The agent check needs Python 3.11 or later and is skipped on older versions.
+`python -m pytest tests` (needs pytest) checks both hooks with Claude Code and Codex sample input, the git hooks, `setup_project.py` for Claude Code, Codex and both (the copied skills match `skills/`, the copied hooks block a push and run the tests, `.gitignore` gets `.sessions/` and `.workflow/` once, existing files are kept, Unix line endings from a Windows checkout), the code-review-graph setup and post-commit hook with a stand-in for the tool, the Windows hook commands, the Codex agents against the Claude ones, and that the repository holds exactly the chosen skills and agents. The agent check needs Python 3.11 or later and is skipped on older versions.
